@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import { formatDecimalHours, formatHours, formatTenths } from "../week";
+import { formatDecimalHours, formatHours, formatTenths, formatTenthsShift } from "../week";
 
 export type Kind = "work" | "sick" | "vacation";
 
@@ -14,13 +14,20 @@ export interface StoredEntry {
   minutes: number;
 }
 
+/** Zu buchender Wert eines Tages aus dem Backend in Zehntelstunden; `shiftTenths` ist die Abweichung vom gearbeiteten
+ *  Wert (0: wie gearbeitet). */
+export interface Booking {
+  tenths: number;
+  shiftTenths: number;
+}
+
 const props = defineProps<{
   date: string;
   entry?: StoredEntry;
   /** Name des Feiertags, falls der Tag einer ist. */
   holiday?: string;
-  /** Zu buchende Zehntelstunden aus dem Backend; fehlt an Tagen, die nicht gebucht werden. */
-  booking?: number;
+  /** Zu buchender Wert; fehlt an Tagen, die nicht gebucht werden. */
+  booking?: Booking;
   /** Meldet einen Fehler, der erst eintrifft, nachdem die Zeile (z. B. durch Blättern) entfernt wurde. */
   onSaveFailed?: (date: string, message: string) => void;
 }>();
@@ -139,18 +146,22 @@ watch([kind, start, end, breakMinutes], async () => {
       <label>Pause (Min) <input v-model="breakMinutes" type="number" min="0" data-test="break" /></label>
     </template>
     <span v-if="minutes !== null" class="hours">
-      <span data-test="hours">{{ hoursLabel }}</span> <span class="decimal" data-test="hours-decimal">({{ decimalLabel }})</span>
+      <span class="hours-value" data-test="hours">{{ hoursLabel }}</span> <span class="decimal" data-test="hours-decimal">({{ decimalLabel }})</span>
     </span>
-    <span v-if="booking !== undefined" class="booking">
-      Buchen <span class="booking-value" data-test="booking">{{ formatTenths(booking) }}</span>
-    </span>
+    <template v-if="booking">
+      <span class="booking">Buchen <span class="booking-value" data-test="booking">{{ formatTenths(booking.tenths) }}</span></span>
+      <!-- Führendes Leerzeichen: Vue entfernt das zwischen den Elementen, der Wert stünde sonst ohne Abstand (Screenreader). -->
+      <span v-if="booking.shiftTenths !== 0" class="booking-shift" data-test="booking-shift">
+        ({{ formatTenthsShift(booking.shiftTenths) }})</span>
+    </template>
     <span v-if="error" class="error" data-test="error">{{ error }}</span>
   </div>
 </template>
 
 <style scoped>
 /* Feste Spalten, damit Zeiten und Stunden über alle Tage bündig stehen: Tag | Art | Start | Ende | Pause | Stunden | Buchen.
-   Unten ausgerichtet, damit das Select ohne Beschriftung auf einer Linie mit den Eingabefeldern unter ihren Beschriftungen steht. */
+   Unten ausgerichtet, damit das Select ohne Beschriftung auf einer Linie mit den Eingabefeldern unter ihren Beschriftungen steht.
+   Erste Rasterzeile: Eingaben, Stunden und Buchen-Wert in einer Flucht; zweite: Dezimalstunden und Markierung darunter. */
 .week-row {
   display: grid;
   grid-template-columns: 11rem 7rem 5.5rem 5.5rem 6rem 1fr 4.5rem;
@@ -165,17 +176,23 @@ watch([kind, start, end, breakMinutes], async () => {
 .is-holiday { background: var(--color-warning-soft); }
 .kind-sick { border-left-color: var(--color-sick); }
 .kind-vacation { border-left-color: var(--color-vacation); }
-.day { align-self: center; display: flex; flex-direction: column; line-height: 1.3; }
+.day { grid-row: 1 / span 2; align-self: center; display: flex; flex-direction: column; line-height: 1.3; }
 .date { font-size: 0.85rem; color: var(--color-text-muted); }
 .holiday { margin-top: 2px; font-size: 0.8rem; font-weight: 600; color: var(--color-warning); }
+.kind, label { grid-row: 1; }
 label { display: flex; flex-direction: column; gap: 2px; font-size: 0.75rem; color: var(--color-text-muted); }
 label input { width: 100%; font-size: 0.95rem; color: var(--color-text); font-variant-numeric: tabular-nums; }
-/* Zeilenhöhe wie ein Eingabefeld, damit die Stunden mittig zu den Feldern stehen. */
-.hours { grid-column: -3; justify-self: end; line-height: 2rem; font-weight: 700; font-variant-numeric: tabular-nums; }
-/* Die Dezimalstunden werden abgetippt: in der Zeile größer als in den Kacheln. */
-.hours .decimal { font-size: 0.9em; }
+/* Stunden und Dezimalstunden werden eigene Rasterelemente: die Stunden in der Höhe eines Eingabefelds auf einer Linie mit
+   dem Buchen-Wert, die Dezimalstunden immer darunter, damit sie in der schmalen Spalte nicht mitten im Wert umbrechen. */
+.hours { display: contents; font-weight: 700; font-variant-numeric: tabular-nums; }
+.hours-value, .hours .decimal { grid-column: -3; justify-self: end; white-space: nowrap; }
+.hours-value { grid-row: 1; line-height: 2rem; font-size: 1rem; }
+/* In der Zeile größer als in den Kacheln. */
+.hours .decimal { grid-row: 2; line-height: 1.3; font-size: 0.9em; }
 /* Beschriftung wie über den Eingabefeldern, der Wert in der Höhe eines Eingabefelds; wird von oben nach unten abgetippt. */
-.booking { grid-column: -2; justify-self: end; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 0.75rem; color: var(--color-text-muted); }
-.booking-value { line-height: 2rem; font-size: 1rem; font-weight: 700; color: var(--color-text); font-variant-numeric: tabular-nums; }
+.booking { grid-row: 1; grid-column: -2; justify-self: end; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 0.75rem; color: var(--color-text-muted); }
+.booking-value { line-height: 2rem; font-size: 1rem; font-weight: 700; color: var(--color-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Unter dem Wert wie die Dezimalstunden unter den Stunden; farbig, weil der Tag von der echten Zeit abweicht. */
+.booking-shift { grid-row: 2; grid-column: -2; justify-self: end; line-height: 1.3; font-size: 0.9em; font-weight: 700; color: var(--color-warning); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .error { grid-column: 1 / -1; margin-top: var(--space-2); font-size: 0.85rem; color: var(--color-danger); }
 </style>

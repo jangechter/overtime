@@ -7,6 +7,7 @@ import {
   formatDuration,
   formatHours,
   formatTenths,
+  formatTenthsShift,
   shiftWeek,
 } from "./week";
 
@@ -98,6 +99,15 @@ describe("formatTenths", () => {
     expect(formatTenths(80)).toBe("8,0");
     expect(formatTenths(3)).toBe("0,3");
     expect(formatTenths(0)).toBe("0,0");
+  });
+});
+
+describe("formatTenthsShift", () => {
+  it("schreibt eine Verschiebung mit Plus oder Minuszeichen und einer Nachkommastelle", () => {
+    expect(formatTenthsShift(15)).toBe("+1,5");
+    expect(formatTenthsShift(-20)).toBe("−2,0");
+    expect(formatTenthsShift(1)).toBe("+0,1");
+    expect(formatTenthsShift(-105)).toBe("−10,5");
   });
 });
 

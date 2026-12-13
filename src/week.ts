@@ -40,6 +40,11 @@ export function formatTenths(tenths: number): string {
   return `${Math.floor(tenths / 10)},${tenths % 10}`;
 }
 
+/** Verschiebung in Zehntelstunden mit Vorzeichen (Minuszeichen), ohne Einheit: 15 → „+1,5“, −20 → „−2,0“. */
+export function formatTenthsShift(tenths: number): string {
+  return `${tenths > 0 ? "+" : "−"}${formatTenths(Math.abs(tenths))}`;
+}
+
 /** Saldo als Dezimalstunden mit Vorzeichen: „+5,00 h“, „−0,25 h“ (Minuszeichen), ausgeglichen „0,00 h“. */
 export function formatDecimalBalance(minutes: number): string {
   if (minutes === 0) return formatDecimalHours(0);

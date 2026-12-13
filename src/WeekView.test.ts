@@ -17,8 +17,8 @@ const summaryAnswer = (actual = 0, target = 2400, incomplete = false) => ({
   balanceMinutes: actual - target,
   targetIncomplete: incomplete,
 });
-/** Antwort von `week_booking`: zu buchende Zehntelstunden je Tag. */
-const bookingAnswer = (days: Array<{ date: string; tenths: number }> = []) => ({ days });
+/** Antwort von `week_booking`: zu buchende Zehntelstunden und Abweichung je Tag. */
+const bookingAnswer = (days: Array<{ date: string; tenths: number; shiftTenths: number }> = []) => ({ days });
 /** Standardantwort des Backends: keine Feiertage, nichts fehlt, leere Woche mit 40 h Soll, nichts zu buchen, sonst eine
  *  leere Liste. */
 const answer = (command: unknown) =>
@@ -232,11 +232,22 @@ describe("WeekView", () => {
   });
 
   describe("Buchen", () => {
+    /** Buchen-Wert einer Zeile mit Markierung, z. B. „10,0 (−2,0)“, ohne Markierung nur der Wert. */
+    const booked = (row: ReturnType<ReturnType<typeof mount>["get"]>) => {
+      const shift = row.find('[data-test="booking-shift"]');
+      return [row.get('[data-test="booking"]').text(), ...(shift.exists() ? [shift.text()] : [])].join(" ");
+    };
+
     it("zeigt für jeden gebuchten Tag den Zehntelwert aus dem Backend und lässt die übrigen Tage leer", async () => {
       const week = currentWeek();
       backend = (command) =>
         command === "week_booking"
-          ? Promise.resolve(bookingAnswer([{ date: week[0], tenths: 56 }, { date: week[2], tenths: 100 }]))
+          ? Promise.resolve(
+              bookingAnswer([
+                { date: week[0], tenths: 56, shiftTenths: 0 },
+                { date: week[2], tenths: 100, shiftTenths: 0 },
+              ]),
+            )
           : answer(command);
       const wrapper = mount(WeekView);
       await flushPromises();
@@ -245,6 +256,59 @@ describe("WeekView", () => {
       expect(rows[0].get('[data-test="booking"]').text()).toBe("5,6");
       expect(rows[2].get('[data-test="booking"]').text()).toBe("10,0");
       expect(rows[1].find('[data-test="booking"]').exists()).toBe(false);
+    });
+
+    it("zeigt die Markierung der Tage, deren gebuchter Wert vom gearbeiteten abweicht", async () => {
+      const week = currentWeek();
+      backend = (command) =>
+        command === "week_booking"
+          ? Promise.resolve(
+              bookingAnswer([
+                { date: week[0], tenths: 100, shiftTenths: -20 },
+                { date: week[1], tenths: 75, shiftTenths: 15 },
+                { date: week[3], tenths: 80, shiftTenths: 0 },
+              ]),
+            )
+          : answer(command);
+      const wrapper = mount(WeekView);
+      await flushPromises();
+      const rows = wrapper.findAll(".week-row");
+      expect(booked(rows[0])).toBe("10,0 (−2,0)");
+      expect(booked(rows[1])).toBe("7,5 (+1,5)");
+      expect(booked(rows[3])).toBe("8,0");
+    });
+
+    it("frischt die Markierung eines anderen Tages auf, wenn ein Tag über 10 h gespeichert wird", async () => {
+      let over = false;
+      const week = currentWeek();
+      backend = (command) => {
+        if (command === "save_entry") {
+          over = true;
+          return Promise.resolve(720);
+        }
+        if (command === "week_booking") {
+          return Promise.resolve(
+            bookingAnswer(
+              over
+                ? [
+                    { date: week[0], tenths: 80, shiftTenths: 20 },
+                    { date: week[2], tenths: 100, shiftTenths: -20 },
+                  ]
+                : [{ date: week[0], tenths: 60, shiftTenths: 0 }],
+            ),
+          );
+        }
+        return answer(command);
+      };
+      const wrapper = mount(WeekView);
+      await flushPromises();
+      const rows = wrapper.findAll(".week-row");
+      expect(booked(rows[0])).toBe("6,0");
+      await rows[2].get('[data-test="start"]').setValue("06:00");
+      await rows[2].get('[data-test="end"]').setValue("18:00");
+      await flushPromises();
+      expect(booked(rows[0])).toBe("8,0 (+2,0)");
+      expect(booked(rows[2])).toBe("10,0 (−2,0)");
     });
 
     it("liest die zu buchenden Werte nach dem Speichern einer Zeile neu", async () => {
@@ -256,7 +320,7 @@ describe("WeekView", () => {
           return Promise.resolve(330);
         }
         if (command === "week_booking") {
-          return Promise.resolve(bookingAnswer(tenths === undefined ? [] : [{ date: week[1], tenths }]));
+          return Promise.resolve(bookingAnswer(tenths === undefined ? [] : [{ date: week[1], tenths, shiftTenths: 0 }]));
         }
         return answer(command);
       };
@@ -274,7 +338,7 @@ describe("WeekView", () => {
       const previous = shiftWeek(currentWeek(), -1);
       backend = (command, args) =>
         command === "week_booking" && (args as { date: string }).date === previous[0]
-          ? Promise.resolve(bookingAnswer([{ date: previous[4], tenths: 80 }]))
+          ? Promise.resolve(bookingAnswer([{ date: previous[4], tenths: 80, shiftTenths: 0 }]))
           : answer(command);
       const wrapper = mount(WeekView);
       await flushPromises();

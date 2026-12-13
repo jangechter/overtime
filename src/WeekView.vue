@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import WeekRow, { type StoredEntry } from "./components/WeekRow.vue";
+import WeekRow, { type Booking, type StoredEntry } from "./components/WeekRow.vue";
 import { currentWeek, formatBalance, formatDecimalBalance, formatDecimalHours, formatHours, shiftWeek } from "./week";
 
 const days = ref(currentWeek());
@@ -17,8 +17,8 @@ interface WeekSummary {
 
 /** Ist, Soll und Saldo der angezeigten Woche in Minuten, berechnet im Backend. */
 const summary = ref<WeekSummary>({ actualMinutes: 0, targetMinutes: 0, balanceMinutes: 0, targetIncomplete: false });
-/** Zu buchende Zehntelstunden je Tag der angezeigten Woche, berechnet im Backend. */
-const booking = ref<Record<string, number>>({});
+/** Zu buchende Werte je Tag der angezeigten Woche, berechnet im Backend. */
+const booking = ref<Record<string, Booking>>({});
 const loaded = ref(false);
 const loadError = ref("");
 const saveError = ref("");
@@ -110,7 +110,7 @@ function fetchSummary(): Promise<WeekSummary> {
 }
 
 interface WeekBooking {
-  days: Array<{ date: string; tenths: number }>;
+  days: Array<Booking & { date: string }>;
 }
 
 function fetchBooking(): Promise<WeekBooking> {
@@ -118,7 +118,7 @@ function fetchBooking(): Promise<WeekBooking> {
 }
 
 function showBooking(week: WeekBooking) {
-  booking.value = Object.fromEntries(week.days.map((day) => [day.date, day.tenths]));
+  booking.value = Object.fromEntries(week.days.map(({ date, ...day }) => [date, day]));
 }
 
 async function loadWeek() {

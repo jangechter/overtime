@@ -36,9 +36,31 @@ describe("WeekRow", () => {
   });
 
   it("zeigt den zu buchenden Wert unter „Buchen“", () => {
-    const wrapper = mount(WeekRow, { props: { date: "2026-11-16", booking: 56 } });
+    const wrapper = mount(WeekRow, { props: { date: "2026-11-16", booking: { tenths: 56, shiftTenths: 0 } } });
     expect(wrapper.get('[data-test="booking"]').text()).toBe("5,6");
     expect(wrapper.get(".booking").text()).toBe("Buchen 5,6");
+  });
+
+  it("zeigt bei einem Tag ohne Abweichung keine Markierung", () => {
+    const wrapper = mount(WeekRow, { props: { date: "2026-11-16", booking: { tenths: 80, shiftTenths: 0 } } });
+    expect(wrapper.find('[data-test="booking-shift"]').exists()).toBe(false);
+  });
+
+  it("markiert einen Tag, der Stunden aufnimmt, mit Plus", () => {
+    const wrapper = mount(WeekRow, { props: { date: "2026-11-17", booking: { tenths: 75, shiftTenths: 15 } } });
+    expect(wrapper.get(".booking").text()).toBe("Buchen 7,5");
+    expect(wrapper.get('[data-test="booking-shift"]').text()).toBe("(+1,5)");
+  });
+
+  it("markiert einen Tag über 10 h, der Stunden abgibt, mit Minus", () => {
+    const wrapper = mount(WeekRow, { props: { date: "2026-11-16", booking: { tenths: 100, shiftTenths: -20 } } });
+    expect(wrapper.get('[data-test="booking"]').text()).toBe("10,0");
+    expect(wrapper.get('[data-test="booking-shift"]').text()).toBe("(−2,0)");
+  });
+
+  it("schreibt Wert und Markierung für Screenreader mit Leerzeichen getrennt", () => {
+    const wrapper = mount(WeekRow, { props: { date: "2026-11-16", booking: { tenths: 100, shiftTenths: -20 } } });
+    expect(wrapper.text()).toContain("Buchen 10,0 (−2,0)");
   });
 
   it("zeigt ohne zu buchenden Wert keine Angabe unter „Buchen“", () => {
