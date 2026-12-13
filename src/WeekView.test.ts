@@ -17,10 +17,19 @@ const summaryAnswer = (actual = 0, target = 2400, incomplete = false) => ({
   balanceMinutes: actual - target,
   targetIncomplete: incomplete,
 });
-/** Standardantwort des Backends: keine Feiertage, nichts fehlt, leere Woche mit 40 h Soll, sonst eine leere Liste. */
+/** Antwort von `week_booking`: zu buchende Zehntelstunden je Tag. */
+const bookingAnswer = (days: Array<{ date: string; tenths: number }> = []) => ({ days });
+/** Standardantwort des Backends: keine Feiertage, nichts fehlt, leere Woche mit 40 h Soll, nichts zu buchen, sonst eine
+ *  leere Liste. */
 const answer = (command: unknown) =>
   Promise.resolve(
-    command === "load_holidays" ? holidayAnswer() : command === "week_summary" ? summaryAnswer() : [],
+    command === "load_holidays"
+      ? holidayAnswer()
+      : command === "week_summary"
+        ? summaryAnswer()
+        : command === "week_booking"
+          ? bookingAnswer()
+          : [],
   );
 let backend: (...args: unknown[]) => Promise<unknown> = async (command) => answer(command);
 /** Antwortet nur auf `load_entries` mit `handler`; alle anderen Befehle (Feiertage) bekommen die Standardantwort. */
@@ -220,6 +229,67 @@ describe("WeekView", () => {
     await wrapper.get('[data-test="next"]').trigger("click");
     await flushPromises();
     expect(wrapper.find('[data-test="save-error"]').exists()).toBe(false);
+  });
+
+  describe("Buchen", () => {
+    it("zeigt für jeden gebuchten Tag den Zehntelwert aus dem Backend und lässt die übrigen Tage leer", async () => {
+      const week = currentWeek();
+      backend = (command) =>
+        command === "week_booking"
+          ? Promise.resolve(bookingAnswer([{ date: week[0], tenths: 56 }, { date: week[2], tenths: 100 }]))
+          : answer(command);
+      const wrapper = mount(WeekView);
+      await flushPromises();
+      expect(calls).toContainEqual(["week_booking", { date: week[0] }]);
+      const rows = wrapper.findAll(".week-row");
+      expect(rows[0].get('[data-test="booking"]').text()).toBe("5,6");
+      expect(rows[2].get('[data-test="booking"]').text()).toBe("10,0");
+      expect(rows[1].find('[data-test="booking"]').exists()).toBe(false);
+    });
+
+    it("liest die zu buchenden Werte nach dem Speichern einer Zeile neu", async () => {
+      let tenths: number | undefined;
+      const week = currentWeek();
+      backend = (command) => {
+        if (command === "save_entry") {
+          tenths = 55;
+          return Promise.resolve(330);
+        }
+        if (command === "week_booking") {
+          return Promise.resolve(bookingAnswer(tenths === undefined ? [] : [{ date: week[1], tenths }]));
+        }
+        return answer(command);
+      };
+      const wrapper = mount(WeekView);
+      await flushPromises();
+      const row = wrapper.findAll(".week-row")[1];
+      expect(row.find('[data-test="booking"]').exists()).toBe(false);
+      await row.get('[data-test="start"]').setValue("08:00");
+      await row.get('[data-test="end"]').setValue("13:30");
+      await flushPromises();
+      expect(row.get('[data-test="booking"]').text()).toBe("5,5");
+    });
+
+    it("lädt beim Blättern die zu buchenden Werte der neuen Woche", async () => {
+      const previous = shiftWeek(currentWeek(), -1);
+      backend = (command, args) =>
+        command === "week_booking" && (args as { date: string }).date === previous[0]
+          ? Promise.resolve(bookingAnswer([{ date: previous[4], tenths: 80 }]))
+          : answer(command);
+      const wrapper = mount(WeekView);
+      await flushPromises();
+      expect(wrapper.find('[data-test="booking"]').exists()).toBe(false);
+      await wrapper.get('[data-test="prev"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.findAll(".week-row")[4].get('[data-test="booking"]').text()).toBe("8,0");
+    });
+
+    it("zeigt eine Meldung, wenn die zu buchenden Werte nicht gelesen werden können", async () => {
+      backend = (command) => (command === "week_booking" ? Promise.reject("Datenbank nicht lesbar.") : answer(command));
+      const wrapper = mount(WeekView);
+      await flushPromises();
+      expect(wrapper.get('[data-test="load-error"]').text()).toBe("Datenbank nicht lesbar.");
+    });
   });
 
   describe("Wochensumme, Soll und Saldo", () => {

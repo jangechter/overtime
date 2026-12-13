@@ -35,6 +35,17 @@ describe("WeekRow", () => {
     expect(wrapper.classes()).toContain("is-holiday");
   });
 
+  it("zeigt den zu buchenden Wert unter „Buchen“", () => {
+    const wrapper = mount(WeekRow, { props: { date: "2026-11-16", booking: 56 } });
+    expect(wrapper.get('[data-test="booking"]').text()).toBe("5,6");
+    expect(wrapper.get(".booking").text()).toBe("Buchen 5,6");
+  });
+
+  it("zeigt ohne zu buchenden Wert keine Angabe unter „Buchen“", () => {
+    const wrapper = mount(WeekRow, { props: { date: "2026-11-16" } });
+    expect(wrapper.find(".booking").exists()).toBe(false);
+  });
+
   it("markiert einen normalen Tag nicht als Feiertag", () => {
     const wrapper = mount(WeekRow, { props: { date: "2026-11-16" } });
     expect(wrapper.find('[data-test="holiday"]').exists()).toBe(false);

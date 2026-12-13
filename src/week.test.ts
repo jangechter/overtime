@@ -6,6 +6,7 @@ import {
   formatDecimalHours,
   formatDuration,
   formatHours,
+  formatTenths,
   shiftWeek,
 } from "./week";
 
@@ -87,6 +88,16 @@ describe("formatBalance", () => {
 
   it("zeigt einen ausgeglichenen Saldo ohne Vorzeichen", () => {
     expect(formatBalance(0)).toBe("0:00 h");
+  });
+});
+
+describe("formatTenths", () => {
+  it("schreibt Zehntelstunden mit einer Nachkommastelle und Komma, ohne Einheit", () => {
+    expect(formatTenths(55)).toBe("5,5");
+    expect(formatTenths(100)).toBe("10,0");
+    expect(formatTenths(80)).toBe("8,0");
+    expect(formatTenths(3)).toBe("0,3");
+    expect(formatTenths(0)).toBe("0,0");
   });
 });
 

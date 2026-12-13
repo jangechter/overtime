@@ -17,6 +17,8 @@ interface WeekSummary {
 
 /** Ist, Soll und Saldo der angezeigten Woche in Minuten, berechnet im Backend. */
 const summary = ref<WeekSummary>({ actualMinutes: 0, targetMinutes: 0, balanceMinutes: 0, targetIncomplete: false });
+/** Zu buchende Zehntelstunden je Tag der angezeigten Woche, berechnet im Backend. */
+const booking = ref<Record<string, number>>({});
 const loaded = ref(false);
 const loadError = ref("");
 const saveError = ref("");
@@ -87,13 +89,17 @@ async function reloadHolidays() {
   await reloadSummary();
 }
 
-/** Liest Ist, Soll und Saldo neu (nach Speichern, Löschen oder neuen Feiertagen), ohne die Zeilen anzufassen. */
+/** Liest Ist, Soll, Saldo und die zu buchenden Werte neu (nach Speichern, Löschen oder neuen Feiertagen), ohne die
+ *  Zeilen anzufassen. */
 async function reloadSummary() {
   const request = ++latestSummaryRequest;
   const weekStart = days.value[0];
   try {
-    const week = await fetchSummary();
-    if (request === latestSummaryRequest && days.value[0] === weekStart) summary.value = week;
+    const [week, weekBooking] = await Promise.all([fetchSummary(), fetchBooking()]);
+    if (request === latestSummaryRequest && days.value[0] === weekStart) {
+      summary.value = week;
+      showBooking(weekBooking);
+    }
   } catch (e) {
     loadError.value = String(e);
   }
@@ -101,6 +107,18 @@ async function reloadSummary() {
 
 function fetchSummary(): Promise<WeekSummary> {
   return invoke<WeekSummary>("week_summary", { date: days.value[0] });
+}
+
+interface WeekBooking {
+  days: Array<{ date: string; tenths: number }>;
+}
+
+function fetchBooking(): Promise<WeekBooking> {
+  return invoke<WeekBooking>("week_booking", { date: days.value[0] });
+}
+
+function showBooking(week: WeekBooking) {
+  booking.value = Object.fromEntries(week.days.map((day) => [day.date, day.tenths]));
 }
 
 async function loadWeek() {
@@ -111,12 +129,18 @@ async function loadWeek() {
   weekFetchError.value = "";
   holidaysMissing.value = false;
   try {
-    const [rows, week, weekSummary] = await Promise.all([fetchEntries(), fetchHolidays(), fetchSummary()]);
+    const [rows, week, weekSummary, weekBooking] = await Promise.all([
+      fetchEntries(),
+      fetchHolidays(),
+      fetchSummary(),
+      fetchBooking(),
+    ]);
     if (request !== latestRequest) return;
     showEntries(rows);
     showHolidays(week);
     latestSummaryRequest++;
     summary.value = weekSummary;
+    showBooking(weekBooking);
   } catch (e) {
     if (request !== latestRequest) return;
     loadError.value = String(e);
@@ -223,6 +247,7 @@ onMounted(() => {
           :date="day"
           :entry="entries[day]"
           :holiday="holidays[day]"
+          :booking="booking[day]"
           :on-save-failed="reportSaveFailure"
           @saved="reloadSummary"
         />

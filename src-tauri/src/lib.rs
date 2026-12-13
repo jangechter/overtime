@@ -1,3 +1,4 @@
+pub mod booking;
 pub mod export;
 pub mod holidays;
 pub mod hours;
@@ -100,6 +101,13 @@ fn load_entries(state: tauri::State<AppStore>, from: String, to: String) -> Resu
 fn week_summary(state: tauri::State<AppStore>, date: String) -> Result<target::WeekSummary, String> {
     let store = lock(&state)?;
     target::week_summary(&store, &date).map_err(|e| e.to_string())
+}
+
+/// Die zu buchenden Zehntelstunden je Tag der Woche, in der `date` liegt.
+#[tauri::command]
+fn week_booking(state: tauri::State<AppStore>, date: String) -> Result<booking::WeekBooking, String> {
+    let store = lock(&state)?;
+    booking::week_booking(&store, &date).map_err(|e| e.to_string())
 }
 
 /// Monatssumme und Durchschnitt pro Arbeitstag des Monats, in dem `date` liegt.
@@ -211,7 +219,7 @@ pub fn run() {
             app.manage(AppStore(open_store(&dir.join("overtime.db"), chrono::Local::now().date_naive())));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![save_entry, delete_entry, mark_absence, load_entries, week_summary, month_summary, load_settings, save_settings, list_subdivisions, load_holidays, refresh_holidays, fetch_week_holidays, export_csv])
+        .invoke_handler(tauri::generate_handler![save_entry, delete_entry, mark_absence, load_entries, week_summary, week_booking, month_summary, load_settings, save_settings, list_subdivisions, load_holidays, refresh_holidays, fetch_week_holidays, export_csv])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

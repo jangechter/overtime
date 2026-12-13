@@ -35,6 +35,11 @@ export function formatDecimalHours(minutes: number): string {
   return `${Math.floor(hundredths / 100)},${pad(hundredths % 100)} h`;
 }
 
+/** Vom Backend gerundete Zehntelstunden mit Komma, ohne Einheit (zum Abtippen): 55 → „5,5“, 100 → „10,0“. */
+export function formatTenths(tenths: number): string {
+  return `${Math.floor(tenths / 10)},${tenths % 10}`;
+}
+
 /** Saldo als Dezimalstunden mit Vorzeichen: „+5,00 h“, „−0,25 h“ (Minuszeichen), ausgeglichen „0,00 h“. */
 export function formatDecimalBalance(minutes: number): string {
   if (minutes === 0) return formatDecimalHours(0);
