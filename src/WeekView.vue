@@ -2,7 +2,15 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import WeekRow, { type Booking, type StoredEntry } from "./components/WeekRow.vue";
-import { currentWeek, formatBalance, formatDecimalBalance, formatDecimalHours, formatHours, shiftWeek } from "./week";
+import {
+  currentWeek,
+  formatBalance,
+  formatDecimalBalance,
+  formatDecimalHours,
+  formatHours,
+  formatTenths,
+  shiftWeek,
+} from "./week";
 
 const days = ref(currentWeek());
 const entries = ref<Record<string, StoredEntry>>({});
@@ -19,6 +27,8 @@ interface WeekSummary {
 const summary = ref<WeekSummary>({ actualMinutes: 0, targetMinutes: 0, balanceMinutes: 0, targetIncomplete: false });
 /** Zu buchende Werte je Tag der angezeigten Woche, berechnet im Backend. */
 const booking = ref<Record<string, Booking>>({});
+/** Zeit über 10 h, für die in der Woche kein Tag Platz hat, in Zehntelstunden (Backend). */
+const undistributedTenths = ref(0);
 const loaded = ref(false);
 const loadError = ref("");
 const saveError = ref("");
@@ -111,6 +121,7 @@ function fetchSummary(): Promise<WeekSummary> {
 
 interface WeekBooking {
   days: Array<Booking & { date: string }>;
+  undistributedTenths: number;
 }
 
 function fetchBooking(): Promise<WeekBooking> {
@@ -119,6 +130,7 @@ function fetchBooking(): Promise<WeekBooking> {
 
 function showBooking(week: WeekBooking) {
   booking.value = Object.fromEntries(week.days.map(({ date, ...day }) => [date, day]));
+  undistributedTenths.value = week.undistributedTenths;
 }
 
 async function loadWeek() {
@@ -258,6 +270,8 @@ onMounted(() => {
         <p class="tile card" data-test="week-total">
           <span class="tile-label">Wochensumme</span> <span class="tile-value">
             {{ formatHours(summary.actualMinutes) }}<span class="decimal"> ({{ formatDecimalHours(summary.actualMinutes) }})</span>
+          </span> <span v-if="undistributedTenths > 0" class="tile-detail undistributed" data-test="undistributed">
+            {{ formatTenths(undistributedTenths) }} h nicht verteilbar
           </span>
         </p>
         <p class="tile card" data-test="week-target">
@@ -288,4 +302,6 @@ onMounted(() => {
 .positive .tile-value { color: var(--color-success); }
 .negative .tile-value { color: var(--color-danger); }
 .summary .notice { grid-column: 1 / -1; margin: 0; }
+/* Fällt auf, weil der Nutzer diese Zeit selbst in die nächste Woche überträgt. */
+.undistributed { color: var(--color-warning); font-weight: 600; }
 </style>

@@ -59,8 +59,8 @@
 - Touches: Berechnung aus S1/S2; `src/WeekView.vue` (Hinweis in der Zusammenfassung bei der Kachel `week-total`, `src/WeekView.vue:233`); `src/WeekView.test.ts`
 - Depends on: S2
 - Open: none
-- Status: todo
-- Notes: none
+- Status: done
+- Notes: Umgesetzt: `distribute` in `src-tauri/src/booking.rs` gibt zusätzlich die Minuten ohne Platz zurück. Dabei korrigiert: Nach der Verteilung der letzten Einzelminuten bei Gleichstand wird der Rest auf 0 gesetzt, sonst wären sie als Rest gemeldet worden. Die Antwort von `week_booking` hat das Feld `undistributedTenths` (in Rust gerundet, bis 2 Minuten ergibt 0 und keinen Hinweis). In `src/WeekView.vue` steht in der Kachel `week-total` die Zeile „2,0 h nicht verteilbar“ (`tile-detail`, Warnfarbe), nur bei Rest > 0, live nach jedem Speichern. S4 macht aus dem einen Wert einen Rest je Monatsteil. Tests grün: `cargo test` 235 bestanden, `npm test` 164 bestanden, `npm run build` und `cargo build` ohne Fehler. Demo vom Nutzer in der echten App ausgeführt (2026-12-13). Code-Review ohne Befunde.
 
 ## S4: Wochen über den Monatswechsel – nur innerhalb des Monatsteils verteilen, Rest je Monatsteil
 - Goal: In einer Woche über den Monatswechsel wird Überzeit nur auf Tage desselben Monats verteilt, und der Rest erscheint getrennt je Monatsteil. Danach ist die Funktion vollständig (sie wird erst nach diesem Slice als Ganzes in einem Release ausgeliefert).

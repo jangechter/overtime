@@ -21,11 +21,13 @@ pub struct BookingDay {
 }
 
 /// Die zu buchenden Werte einer Woche. Krank, Urlaub, Tage ohne Eintrag und Einträge mit 0 Minuten (Pause so lang wie
-/// die Arbeitszeit) fehlen, sie werden nicht gebucht und nehmen keine Zeit auf.
+/// die Arbeitszeit) fehlen, sie werden nicht gebucht und nehmen keine Zeit auf. `undistributed_tenths`: Zeit über 10 h,
+/// für die in der Woche kein Tag Platz hat, in Zehntelstunden; der Nutzer überträgt sie selbst in die nächste Woche.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WeekBooking {
     pub days: Vec<BookingDay>,
+    pub undistributed_tenths: u32,
 }
 
 /// Minuten als Zehntelstunden, kaufmännisch gerundet: 330 → 55, 332 → 55, 333 → 56.
@@ -39,10 +41,11 @@ fn is_workday(date: &str, holidays: &[Holiday]) -> bool {
     weekday && !holidays.iter().any(|holiday| holiday.date == date)
 }
 
-/// Die gebuchten Minuten je Tag, in der Reihenfolge von `minutes` (nach Datum). Tage mit `movable` geben ihre Zeit
-/// über 10 h ab; sie geht an die Tage mit `movable` und den wenigsten Minuten, die gemeinsam steigen, höchstens bis
-/// 10 h (Wasserstand). Bleiben bei Gleichstand einzelne Minuten übrig, bekommen sie die frühesten dieser Tage.
-fn distribute(minutes: &[u32], movable: &[bool]) -> Vec<u32> {
+/// Die gebuchten Minuten je Tag, in der Reihenfolge von `minutes` (nach Datum), und die Minuten, die keinen Platz
+/// finden. Tage mit `movable` geben ihre Zeit über 10 h ab; sie geht an die Tage mit `movable` und den wenigsten
+/// Minuten, die gemeinsam steigen, höchstens bis 10 h (Wasserstand). Bleiben bei Gleichstand einzelne Minuten übrig,
+/// bekommen sie die frühesten dieser Tage.
+fn distribute(minutes: &[u32], movable: &[bool]) -> (Vec<u32>, u32) {
     let mut booked = minutes.to_vec();
     let mut excess = 0;
     for (day, booked) in booked.iter_mut().enumerate() {
@@ -59,9 +62,11 @@ fn distribute(minutes: &[u32], movable: &[bool]) -> Vec<u32> {
         let count = lowest.len() as u32;
         let step = (next - level).min(excess / count);
         if step == 0 {
+            // Weniger übrige Minuten als Tage auf dieser Höhe: Jede geht an einen Tag, alles ist verteilt.
             for &day in lowest.iter().take(excess as usize) {
                 booked[day] += 1;
             }
+            excess = 0;
             break;
         }
         for &day in &lowest {
@@ -69,7 +74,7 @@ fn distribute(minutes: &[u32], movable: &[bool]) -> Vec<u32> {
         }
         excess -= step * count;
     }
-    booked
+    (booked, excess)
 }
 
 /// Die zu buchenden Werte der Woche, in der `date` liegt: jeder Tag mit Arbeitszeit, Zeit über 10 h verteilt.
@@ -83,16 +88,17 @@ pub fn week_booking(store: &Store, date: &str) -> Result<WeekBooking, StoreError
         .collect();
     let minutes: Vec<u32> = entries.iter().map(|entry| entry.minutes).collect();
     let movable: Vec<bool> = entries.iter().map(|entry| is_workday(&entry.date, &holidays)).collect();
+    let (booked, undistributed) = distribute(&minutes, &movable);
     let days = entries
         .into_iter()
-        .zip(distribute(&minutes, &movable))
+        .zip(booked)
         .map(|(entry, booked)| BookingDay {
             tenths: tenths(booked),
             shift_tenths: tenths(booked) as i32 - tenths(entry.minutes) as i32,
             date: entry.date,
         })
         .collect();
-    Ok(WeekBooking { days })
+    Ok(WeekBooking { days, undistributed_tenths: tenths(undistributed) })
 }
 
 #[cfg(test)]
@@ -144,45 +150,45 @@ mod tests {
 
     #[test]
     fn days_up_to_ten_hours_are_booked_as_worked() {
-        assert_eq!(distribute(&[600, 300, 480], &[true; 3]), vec![600, 300, 480]);
+        assert_eq!(distribute(&[600, 300, 480], &[true; 3]), (vec![600, 300, 480], 0));
     }
 
     #[test]
     fn time_over_ten_hours_goes_to_the_lowest_day() {
-        assert_eq!(distribute(&[660, 480, 300, 420], &[true; 4]), vec![600, 480, 360, 420]);
+        assert_eq!(distribute(&[660, 480, 300, 420], &[true; 4]), (vec![600, 480, 360, 420], 0));
     }
 
     #[test]
     fn the_lowest_days_rise_together_like_a_water_level() {
-        assert_eq!(distribute(&[720, 360, 420], &[true; 3]), vec![600, 450, 450]);
+        assert_eq!(distribute(&[720, 360, 420], &[true; 3]), (vec![600, 450, 450], 0));
     }
 
     #[test]
     fn several_days_over_ten_hours_add_up() {
-        assert_eq!(distribute(&[660, 660, 300], &[true; 3]), vec![600, 600, 420]);
+        assert_eq!(distribute(&[660, 660, 300], &[true; 3]), (vec![600, 600, 420], 0));
     }
 
     #[test]
     fn leftover_minutes_of_a_tie_go_to_the_earliest_days() {
-        assert_eq!(distribute(&[300, 605, 300, 300], &[true; 4]), vec![302, 600, 302, 301]);
+        assert_eq!(distribute(&[300, 605, 300, 300], &[true; 4]), (vec![302, 600, 302, 301], 0));
     }
 
     #[test]
-    fn a_target_day_is_never_filled_over_ten_hours() {
-        assert_eq!(distribute(&[900, 540], &[true; 2]), vec![600, 600]);
+    fn a_target_day_is_never_filled_over_ten_hours_and_the_rest_is_undistributed() {
+        assert_eq!(distribute(&[900, 540], &[true; 2]), (vec![600, 600], 240));
     }
 
     #[test]
-    fn time_without_any_target_is_dropped_and_the_distribution_ends() {
-        assert_eq!(distribute(&[720], &[true]), vec![600], "kein anderer Tag");
-        assert_eq!(distribute(&[720, 600, 300], &[true, true, false]), vec![600, 600, 300], "alle Ziele voll oder fest");
-        assert_eq!(distribute(&[], &[]), Vec::<u32>::new(), "leere Woche");
+    fn time_without_any_target_is_undistributed_and_the_distribution_ends() {
+        assert_eq!(distribute(&[720], &[true]), (vec![600], 120), "kein anderer Tag");
+        assert_eq!(distribute(&[720, 600, 300], &[true, true, false]), (vec![600, 600, 300], 120), "alle Ziele voll oder fest");
+        assert_eq!(distribute(&[], &[]), (Vec::<u32>::new(), 0), "leere Woche");
     }
 
     #[test]
     fn days_that_are_not_movable_neither_give_nor_take() {
-        assert_eq!(distribute(&[720, 300], &[false, true]), vec![720, 300]);
-        assert_eq!(distribute(&[720, 300], &[true, false]), vec![600, 300]);
+        assert_eq!(distribute(&[720, 300], &[false, true]), (vec![720, 300], 0));
+        assert_eq!(distribute(&[720, 300], &[true, false]), (vec![600, 300], 120));
     }
 
     // --- Woche ---
@@ -205,6 +211,50 @@ mod tests {
             booked(&store, "2026-11-16"),
             vec![day("2026-11-16", 100, -20), day("2026-11-17", 75, 15), day("2026-11-18", 75, 5)]
         );
+    }
+
+    /// Nicht verteilbare Zehntel der Woche von `date`.
+    fn undistributed(store: &Store, date: &str) -> u32 {
+        week_booking(store, date).unwrap().undistributed_tenths
+    }
+
+    #[test]
+    fn a_week_without_room_reports_the_undistributed_time() {
+        let (_dir, store) = open_temp();
+        work(&store, "2026-11-16", 720);
+        assert_eq!(undistributed(&store, "2026-11-16"), 20);
+        work(&store, "2026-11-17", 540);
+        assert_eq!(undistributed(&store, "2026-11-16"), 10, "Di nimmt 1:00 h auf");
+        work(&store, "2026-11-17", 480);
+        assert_eq!(undistributed(&store, "2026-11-16"), 0, "Di nimmt alles auf");
+    }
+
+    #[test]
+    fn a_week_with_all_targets_at_ten_hours_reports_the_undistributed_time() {
+        let (_dir, store) = open_temp();
+        work(&store, "2026-11-16", 690);
+        work(&store, "2026-11-17", 600);
+        work(&store, "2026-11-18", 600);
+        assert_eq!(undistributed(&store, "2026-11-16"), 15);
+    }
+
+    #[test]
+    fn the_undistributed_time_is_rounded_to_tenths() {
+        let (_dir, store) = open_temp();
+        work(&store, "2026-11-16", 602);
+        assert_eq!(undistributed(&store, "2026-11-16"), 0, "2 Minuten runden auf 0,0 h ab");
+        work(&store, "2026-11-16", 603);
+        assert_eq!(undistributed(&store, "2026-11-16"), 1, "3 Minuten runden auf 0,1 h auf");
+        work(&store, "2026-11-16", 633);
+        assert_eq!(undistributed(&store, "2026-11-16"), 6, "33 Minuten = 0,55 h");
+    }
+
+    #[test]
+    fn a_week_whose_time_fits_has_nothing_undistributed() {
+        let (_dir, store) = open_temp();
+        work(&store, "2026-11-16", 720);
+        work(&store, "2026-11-17", 360);
+        assert_eq!(undistributed(&store, "2026-11-16"), 0);
     }
 
     #[test]
