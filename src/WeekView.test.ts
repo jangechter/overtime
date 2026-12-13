@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import WeekView from "./WeekView.vue";
 import { currentWeek, shiftWeek } from "./week";
@@ -17,11 +17,11 @@ const summaryAnswer = (actual = 0, target = 2400, incomplete = false) => ({
   balanceMinutes: actual - target,
   targetIncomplete: incomplete,
 });
-/** Antwort von `week_booking`: zu buchende Zehntelstunden und Abweichung je Tag, nicht verteilbare Zehntel. */
-const bookingAnswer = (days: Array<{ date: string; tenths: number; shiftTenths: number }> = [], undistributedTenths = 0) => ({
-  days,
-  undistributedTenths,
-});
+/** Antwort von `week_booking`: zu buchende Zehntelstunden und Abweichung je Tag, nicht verteilbare Zehntel je Monatsteil. */
+const bookingAnswer = (
+  days: Array<{ date: string; tenths: number; shiftTenths: number }> = [],
+  undistributed: Array<{ month: string; tenths: number }> = [],
+) => ({ days, undistributed });
 /** Standardantwort des Backends: keine Feiertage, nichts fehlt, leere Woche mit 40 h Soll, nichts zu buchen, sonst eine
  *  leere Liste. */
 const answer = (command: unknown) =>
@@ -351,58 +351,124 @@ describe("WeekView", () => {
       expect(wrapper.findAll(".week-row")[4].get('[data-test="booking"]').text()).toBe("8,0");
     });
 
-    it("weist bei der Wochensumme auf die nicht verteilbare Zeit hin", async () => {
-      const week = currentWeek();
-      backend = (command) =>
-        command === "week_booking"
-          ? Promise.resolve(bookingAnswer([{ date: week[0], tenths: 100, shiftTenths: -20 }], 20))
-          : command === "week_summary"
-            ? Promise.resolve(summaryAnswer(720))
+    describe("nicht verteilbar", () => {
+      /** Die Ansicht startet in der Woche von heute; „heute“ wird festgelegt, damit der Monatswechsel nicht vom Testtag abhängt. */
+      const today = (year: number, month: number, day: number) => vi.setSystemTime(new Date(year, month - 1, day));
+
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        today(2026, 11, 18);
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it("weist bei der Wochensumme auf die nicht verteilbare Zeit hin", async () => {
+        backend = (command) =>
+          command === "week_booking"
+            ? Promise.resolve(
+                bookingAnswer([{ date: "2026-11-16", tenths: 100, shiftTenths: -20 }], [{ month: "2026-11", tenths: 20 }]),
+              )
+            : command === "week_summary"
+              ? Promise.resolve(summaryAnswer(720))
+              : answer(command);
+        const wrapper = mount(WeekView);
+        await flushPromises();
+        expect(wrapper.get('[data-test="undistributed"]').text()).toBe("2,0 h nicht verteilbar");
+        expect(wrapper.get('[data-test="week-total"]').text()).toBe("Wochensumme 12:00 h (12,00 h) 2,0 h nicht verteilbar");
+      });
+
+      it("zeigt keinen Hinweis, wenn alle Zeit verteilt ist", async () => {
+        const wrapper = mount(WeekView);
+        await flushPromises();
+        expect(wrapper.find('[data-test="undistributed"]').exists()).toBe(false);
+      });
+
+      it("zieht den Hinweis nach, wenn eine Zeile gespeichert wird", async () => {
+        let undistributed = [{ month: "2026-11", tenths: 20 }];
+        backend = (command) => {
+          if (command === "save_entry") {
+            undistributed = [];
+            return Promise.resolve(480);
+          }
+          if (command === "week_booking") return Promise.resolve(bookingAnswer([], undistributed));
+          return answer(command);
+        };
+        const wrapper = mount(WeekView);
+        await flushPromises();
+        expect(wrapper.get('[data-test="undistributed"]').text()).toBe("2,0 h nicht verteilbar");
+        const row = wrapper.findAll(".week-row")[1];
+        await row.get('[data-test="start"]').setValue("08:00");
+        await row.get('[data-test="end"]').setValue("16:00");
+        await flushPromises();
+        expect(wrapper.find('[data-test="undistributed"]').exists()).toBe(false);
+      });
+
+      it("zeigt beim Blättern den Hinweis der neuen Woche", async () => {
+        backend = (command, args) =>
+          command === "week_booking"
+            ? Promise.resolve(
+                bookingAnswer([], (args as { date: string }).date === "2026-11-09" ? [{ month: "2026-11", tenths: 15 }] : []),
+              )
             : answer(command);
-      const wrapper = mount(WeekView);
-      await flushPromises();
-      expect(wrapper.get('[data-test="undistributed"]').text()).toBe("2,0 h nicht verteilbar");
-      expect(wrapper.get('[data-test="week-total"]').text()).toBe("Wochensumme 12:00 h (12,00 h) 2,0 h nicht verteilbar");
-    });
+        const wrapper = mount(WeekView);
+        await flushPromises();
+        expect(wrapper.find('[data-test="undistributed"]').exists()).toBe(false);
+        await wrapper.get('[data-test="prev"]').trigger("click");
+        await flushPromises();
+        expect(wrapper.get('[data-test="undistributed"]').text()).toBe("1,5 h nicht verteilbar");
+      });
 
-    it("zeigt keinen Hinweis, wenn alle Zeit verteilt ist", async () => {
-      const wrapper = mount(WeekView);
-      await flushPromises();
-      expect(wrapper.find('[data-test="undistributed"]').exists()).toBe(false);
-    });
+      it("nennt in einer Woche über den Monatswechsel den Rest je Monat", async () => {
+        today(2026, 9, 30);
+        backend = (command) =>
+          command === "week_booking"
+            ? Promise.resolve(
+                bookingAnswer(
+                  [],
+                  [
+                    { month: "2026-09", tenths: 20 },
+                    { month: "2026-10", tenths: 15 },
+                  ],
+                ),
+              )
+            : command === "week_summary"
+              ? Promise.resolve(summaryAnswer(1410))
+              : answer(command);
+        const wrapper = mount(WeekView);
+        await flushPromises();
+        expect(wrapper.findAll('[data-test="undistributed"]').map((hint) => hint.text())).toEqual([
+          "September: 2,0 h nicht verteilbar",
+          "Oktober: 1,5 h nicht verteilbar",
+        ]);
+        expect(wrapper.get('[data-test="week-total"]').text()).toBe(
+          "Wochensumme 23:30 h (23,50 h) September: 2,0 h nicht verteilbar Oktober: 1,5 h nicht verteilbar",
+        );
+      });
 
-    it("zieht den Hinweis nach, wenn eine Zeile gespeichert wird", async () => {
-      let undistributed = 20;
-      backend = (command) => {
-        if (command === "save_entry") {
-          undistributed = 0;
-          return Promise.resolve(480);
-        }
-        if (command === "week_booking") return Promise.resolve(bookingAnswer([], undistributed));
-        return answer(command);
-      };
-      const wrapper = mount(WeekView);
-      await flushPromises();
-      expect(wrapper.get('[data-test="undistributed"]').text()).toBe("2,0 h nicht verteilbar");
-      const row = wrapper.findAll(".week-row")[1];
-      await row.get('[data-test="start"]').setValue("08:00");
-      await row.get('[data-test="end"]').setValue("16:00");
-      await flushPromises();
-      expect(wrapper.find('[data-test="undistributed"]').exists()).toBe(false);
-    });
+      it("zeigt in einer Woche über den Monatswechsel nur die Monate mit Rest", async () => {
+        today(2026, 9, 30);
+        backend = (command) =>
+          command === "week_booking"
+            ? Promise.resolve(bookingAnswer([], [{ month: "2026-10", tenths: 20 }]))
+            : answer(command);
+        const wrapper = mount(WeekView);
+        await flushPromises();
+        expect(wrapper.findAll('[data-test="undistributed"]').map((hint) => hint.text())).toEqual([
+          "Oktober: 2,0 h nicht verteilbar",
+        ]);
+      });
 
-    it("zeigt beim Blättern den Hinweis der neuen Woche", async () => {
-      const previous = shiftWeek(currentWeek(), -1);
-      backend = (command, args) =>
-        command === "week_booking"
-          ? Promise.resolve(bookingAnswer([], (args as { date: string }).date === previous[0] ? 15 : 0))
-          : answer(command);
-      const wrapper = mount(WeekView);
-      await flushPromises();
-      expect(wrapper.find('[data-test="undistributed"]').exists()).toBe(false);
-      await wrapper.get('[data-test="prev"]').trigger("click");
-      await flushPromises();
-      expect(wrapper.get('[data-test="undistributed"]').text()).toBe("1,5 h nicht verteilbar");
+      it("nennt über den Jahreswechsel den Monat des neuen Jahres", async () => {
+        today(2026, 12, 30);
+        backend = (command) =>
+          command === "week_booking"
+            ? Promise.resolve(bookingAnswer([], [{ month: "2027-01", tenths: 20 }]))
+            : answer(command);
+        const wrapper = mount(WeekView);
+        await flushPromises();
+        expect(wrapper.get('[data-test="undistributed"]').text()).toBe("Januar: 2,0 h nicht verteilbar");
+      });
     });
 
     it("zeigt eine Meldung, wenn die zu buchenden Werte nicht gelesen werden können", async () => {

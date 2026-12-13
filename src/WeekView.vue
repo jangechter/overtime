@@ -27,8 +27,12 @@ interface WeekSummary {
 const summary = ref<WeekSummary>({ actualMinutes: 0, targetMinutes: 0, balanceMinutes: 0, targetIncomplete: false });
 /** Zu buchende Werte je Tag der angezeigten Woche, berechnet im Backend. */
 const booking = ref<Record<string, Booking>>({});
-/** Zeit über 10 h, für die in der Woche kein Tag Platz hat, in Zehntelstunden (Backend). */
-const undistributedTenths = ref(0);
+/** Zeit über 10 h, für die in einem Monatsteil (`YYYY-MM`) der Woche kein Tag Platz hat, in Zehntelstunden (Backend). */
+interface Undistributed {
+  month: string;
+  tenths: number;
+}
+const undistributed = ref<Undistributed[]>([]);
 const loaded = ref(false);
 const loadError = ref("");
 const saveError = ref("");
@@ -56,6 +60,15 @@ const emit = defineEmits<{
 
 const formatDate = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString("de-DE");
 const weekLabel = computed(() => `${formatDate(days.value[0])} – ${formatDate(days.value[6])}`);
+
+/** Liegt die angezeigte Woche in zwei Monaten, steht vor jedem nicht verteilbaren Rest sein Monat. */
+const crossesMonth = computed(() => days.value[0].slice(0, 7) !== days.value[6].slice(0, 7));
+function undistributedLabel(part: Undistributed): string {
+  const amount = `${formatTenths(part.tenths)} h nicht verteilbar`;
+  if (!crossesMonth.value) return amount;
+  const month = new Date(`${part.month}-01T00:00:00`).toLocaleDateString("de-DE", { month: "long" });
+  return `${month}: ${amount}`;
+}
 
 interface WeekHolidays {
   holidays: Array<{ date: string; name: string }>;
@@ -121,7 +134,7 @@ function fetchSummary(): Promise<WeekSummary> {
 
 interface WeekBooking {
   days: Array<Booking & { date: string }>;
-  undistributedTenths: number;
+  undistributed: Undistributed[];
 }
 
 function fetchBooking(): Promise<WeekBooking> {
@@ -130,7 +143,7 @@ function fetchBooking(): Promise<WeekBooking> {
 
 function showBooking(week: WeekBooking) {
   booking.value = Object.fromEntries(week.days.map(({ date, ...day }) => [date, day]));
-  undistributedTenths.value = week.undistributedTenths;
+  undistributed.value = week.undistributed;
 }
 
 async function loadWeek() {
@@ -270,9 +283,12 @@ onMounted(() => {
         <p class="tile card" data-test="week-total">
           <span class="tile-label">Wochensumme</span> <span class="tile-value">
             {{ formatHours(summary.actualMinutes) }}<span class="decimal"> ({{ formatDecimalHours(summary.actualMinutes) }})</span>
-          </span> <span v-if="undistributedTenths > 0" class="tile-detail undistributed" data-test="undistributed">
-            {{ formatTenths(undistributedTenths) }} h nicht verteilbar
           </span>
+          <!-- Das Leerzeichen vor jedem Rest steht ausdrücklich da: Zwischen den Elementen eines v-for gibt es keins. -->
+          <template v-for="part in undistributed" :key="part.month">{{ " " }}<span
+              class="tile-detail undistributed"
+              data-test="undistributed"
+            >{{ undistributedLabel(part) }}</span></template>
         </p>
         <p class="tile card" data-test="week-target">
           <span class="tile-label">Soll</span> <span class="tile-value">

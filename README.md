@@ -8,6 +8,7 @@ Gebaut mit [Tauri 2](https://tauri.app), [Vue 3](https://vuejs.org) und SQLite. 
 
 - **Wochenübersicht:** alle Tage einer Woche auf einen Blick, direkt dort eintragen; Start, Ende und Pause in Minuten, ein Arbeitsblock pro Tag
 - **Wochensumme und Saldo:** Ist-Stunden, Soll und Über-/Minusstunden der Woche, zusätzlich als Dezimalstunden
+- **Buchen:** eigene Spalte mit dem Wert pro Tag in Zehntelstunden zum Abtippen in ein anderes Zeiterfassungsprogramm; was über 10 h liegt, wird auf die Werktage derselben Woche und desselben Monats mit den wenigsten Stunden verschoben, was keinen Platz findet, steht als „nicht verteilbar“ bei der Wochensumme
 - **Monatsansicht:** Monatssumme und Durchschnitt pro Arbeitstag
 - **Krank und Urlaub:** pro Tag markierbar, zählt automatisch mit dem Tagessoll
 - **Feiertage:** werden für das eingestellte Bundesland automatisch geladen und senken das Wochen-Soll; ohne Netz gibt es nur eine Warnung, die App rechnet weiter

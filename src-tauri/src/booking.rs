@@ -1,5 +1,6 @@
 //! Die Werte zum Buchen im anderen Programm: je Tag in Zehntelstunden. Zeit über 10 h an einem Tag wird auf die Tage
-//! der Woche mit den wenigsten Stunden verschoben.
+//! der Woche mit den wenigsten Stunden verschoben, nie über einen Monatswechsel: Der Vormonat ist im anderen Programm
+//! womöglich schon gespeichert.
 
 use chrono::{Datelike, NaiveDate};
 use serde::Serialize;
@@ -20,14 +21,23 @@ pub struct BookingDay {
     pub shift_tenths: i32,
 }
 
+/// Zeit über 10 h, für die im Monatsteil `month` (`YYYY-MM`) der Woche kein Tag Platz hat, in Zehntelstunden. Der
+/// Nutzer überträgt sie selbst in die nächste Woche.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Undistributed {
+    pub month: String,
+    pub tenths: u32,
+}
+
 /// Die zu buchenden Werte einer Woche. Krank, Urlaub, Tage ohne Eintrag und Einträge mit 0 Minuten (Pause so lang wie
-/// die Arbeitszeit) fehlen, sie werden nicht gebucht und nehmen keine Zeit auf. `undistributed_tenths`: Zeit über 10 h,
-/// für die in der Woche kein Tag Platz hat, in Zehntelstunden; der Nutzer überträgt sie selbst in die nächste Woche.
+/// die Arbeitszeit) fehlen, sie werden nicht gebucht und nehmen keine Zeit auf. `undistributed`: je Monatsteil mit
+/// nicht verteilbarer Zeit ein Eintrag, nach Monat sortiert; leer, wenn alles verteilt ist.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WeekBooking {
     pub days: Vec<BookingDay>,
-    pub undistributed_tenths: u32,
+    pub undistributed: Vec<Undistributed>,
 }
 
 /// Minuten als Zehntelstunden, kaufmännisch gerundet: 330 → 55, 332 → 55, 333 → 56.
@@ -77,7 +87,13 @@ fn distribute(minutes: &[u32], movable: &[bool]) -> (Vec<u32>, u32) {
     (booked, excess)
 }
 
-/// Die zu buchenden Werte der Woche, in der `date` liegt: jeder Tag mit Arbeitszeit, Zeit über 10 h verteilt.
+/// Jahr und Monat eines geprüften Datums `YYYY-MM-DD` als `YYYY-MM`.
+fn year_month(date: &str) -> &str {
+    &date[..7]
+}
+
+/// Die zu buchenden Werte der Woche, in der `date` liegt: jeder Tag mit Arbeitszeit, Zeit über 10 h innerhalb seines
+/// Monatsteils verteilt.
 pub fn week_booking(store: &Store, date: &str) -> Result<WeekBooking, StoreError> {
     let (from, to) = week_of(date)?;
     let holidays = store.holidays_between(&from, &to)?;
@@ -86,19 +102,22 @@ pub fn week_booking(store: &Store, date: &str) -> Result<WeekBooking, StoreError
         .into_iter()
         .filter(|entry| entry.kind == Kind::Work && entry.minutes > 0)
         .collect();
-    let minutes: Vec<u32> = entries.iter().map(|entry| entry.minutes).collect();
-    let movable: Vec<bool> = entries.iter().map(|entry| is_workday(&entry.date, &holidays)).collect();
-    let (booked, undistributed) = distribute(&minutes, &movable);
-    let days = entries
-        .into_iter()
-        .zip(booked)
-        .map(|(entry, booked)| BookingDay {
+    let (mut days, mut undistributed) = (Vec::new(), Vec::new());
+    // Die Einträge sind nach Datum sortiert, jeder Monatsteil ist also ein zusammenhängender Abschnitt.
+    for part in entries.chunk_by(|a, b| year_month(&a.date) == year_month(&b.date)) {
+        let minutes: Vec<u32> = part.iter().map(|entry| entry.minutes).collect();
+        let movable: Vec<bool> = part.iter().map(|entry| is_workday(&entry.date, &holidays)).collect();
+        let (booked, rest) = distribute(&minutes, &movable);
+        days.extend(part.iter().zip(booked).map(|(entry, booked)| BookingDay {
+            date: entry.date.clone(),
             tenths: tenths(booked),
             shift_tenths: tenths(booked) as i32 - tenths(entry.minutes) as i32,
-            date: entry.date,
-        })
-        .collect();
-    Ok(WeekBooking { days, undistributed_tenths: tenths(undistributed) })
+        }));
+        if tenths(rest) > 0 {
+            undistributed.push(Undistributed { month: year_month(&part[0].date).to_string(), tenths: tenths(rest) });
+        }
+    }
+    Ok(WeekBooking { days, undistributed })
 }
 
 #[cfg(test)]
@@ -213,9 +232,14 @@ mod tests {
         );
     }
 
-    /// Nicht verteilbare Zehntel der Woche von `date`.
+    /// Nicht verteilbare Zehntel der Woche von `date`, zusammengezählt über die Monatsteile.
     fn undistributed(store: &Store, date: &str) -> u32 {
-        week_booking(store, date).unwrap().undistributed_tenths
+        week_booking(store, date).unwrap().undistributed.iter().map(|part| part.tenths).sum()
+    }
+
+    /// Nicht verteilbare Zehntel der Woche von `date` je Monatsteil.
+    fn undistributed_by_month(store: &Store, date: &str) -> Vec<(String, u32)> {
+        week_booking(store, date).unwrap().undistributed.into_iter().map(|part| (part.month, part.tenths)).collect()
     }
 
     #[test]
@@ -255,6 +279,85 @@ mod tests {
         work(&store, "2026-11-16", 720);
         work(&store, "2026-11-17", 360);
         assert_eq!(undistributed(&store, "2026-11-16"), 0);
+    }
+
+    #[test]
+    fn a_week_within_one_month_reports_its_month() {
+        let (_dir, store) = open_temp();
+        work(&store, "2026-11-16", 720);
+        assert_eq!(undistributed_by_month(&store, "2026-11-16"), vec![("2026-11".to_string(), 20)]);
+    }
+
+    // --- Monatswechsel ---
+
+    #[test]
+    fn time_is_only_moved_within_its_month() {
+        let (_dir, store) = open_temp();
+        work(&store, "2026-09-28", 360);
+        work(&store, "2026-09-30", 720);
+        work(&store, "2026-10-01", 300);
+        assert_eq!(
+            booked(&store, "2026-09-28"),
+            vec![day("2026-09-28", 80, 20), day("2026-09-30", 100, -20), day("2026-10-01", 50, 0)]
+        );
+        assert!(undistributed_by_month(&store, "2026-09-28").is_empty());
+    }
+
+    #[test]
+    fn time_without_room_in_its_month_is_not_moved_into_the_other_month() {
+        let (_dir, store) = open_temp();
+        work(&store, "2026-09-30", 720);
+        work(&store, "2026-10-01", 300);
+        assert_eq!(booked(&store, "2026-09-28"), vec![day("2026-09-30", 100, -20), day("2026-10-01", 50, 0)]);
+        assert_eq!(undistributed_by_month(&store, "2026-09-28"), vec![("2026-09".to_string(), 20)]);
+    }
+
+    #[test]
+    fn each_month_part_reports_its_own_undistributed_time() {
+        let (_dir, store) = open_temp();
+        work(&store, "2026-09-30", 720);
+        work(&store, "2026-10-01", 690);
+        work(&store, "2026-10-02", 600);
+        assert_eq!(
+            undistributed_by_month(&store, "2026-09-28"),
+            vec![("2026-09".to_string(), 20), ("2026-10".to_string(), 15)]
+        );
+    }
+
+    #[test]
+    fn a_month_part_without_undistributed_time_is_not_reported() {
+        let (_dir, store) = open_temp();
+        work(&store, "2026-09-29", 300);
+        work(&store, "2026-09-30", 720);
+        work(&store, "2026-10-01", 720);
+        assert_eq!(undistributed_by_month(&store, "2026-09-28"), vec![("2026-10".to_string(), 20)]);
+    }
+
+    #[test]
+    fn the_month_parts_also_split_at_the_year_boundary() {
+        let (_dir, store) = open_temp();
+        work(&store, "2026-12-29", 300);
+        work(&store, "2026-12-31", 660);
+        work(&store, "2027-01-01", 720);
+        assert_eq!(
+            booked(&store, "2027-01-01"),
+            vec![day("2026-12-29", 60, 10), day("2026-12-31", 100, -10), day("2027-01-01", 100, -20)]
+        );
+        assert_eq!(undistributed_by_month(&store, "2027-01-01"), vec![("2027-01".to_string(), 20)]);
+    }
+
+    #[test]
+    fn a_month_part_with_only_a_weekend_day_neither_gives_nor_takes() {
+        let (_dir, store) = open_temp();
+        // Mo 23.02.2026 bis So 01.03.2026: Der März-Teil besteht nur aus dem Sonntag.
+        work(&store, "2026-02-23", 300);
+        work(&store, "2026-02-24", 720);
+        work(&store, "2026-03-01", 720);
+        assert_eq!(
+            booked(&store, "2026-02-23"),
+            vec![day("2026-02-23", 70, 20), day("2026-02-24", 100, -20), day("2026-03-01", 120, 0)]
+        );
+        assert!(undistributed_by_month(&store, "2026-02-23").is_empty());
     }
 
     #[test]

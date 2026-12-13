@@ -70,5 +70,5 @@
 - Touches: Berechnung aus S1–S3; `src/WeekView.vue` (Hinweis je Monatsteil); `src/WeekView.test.ts`
 - Depends on: S3
 - Open: none
-- Status: todo
-- Notes: none
+- Status: done
+- Notes: Umgesetzt: `week_booking` in `src-tauri/src/booking.rs` teilt die nach Datum sortierten Einträge mit `chunk_by` in Monatsteile und verteilt je Teil. Die Antwort hat statt `undistributedTenths` jetzt `undistributed: [{ month: "YYYY-MM", tenths }]`, nur Monatsteile mit Rest > 0. `src/WeekView.vue` zeigt je Eintrag eine Zeile in der Kachel `week-total`. Liegt die angezeigte Woche in zwei Monaten, steht der Monatsname davor („September: 2,0 h nicht verteilbar“), sonst wie in S3 ohne. Die Vue-Tests zum Rest legen das heutige Datum mit `vi.useFakeTimers({ toFake: ["Date"] })` fest, weil die Ansicht in der Woche von heute startet. So hängen sie nicht mehr davon ab, ob die echte Woche einen Monatswechsel hat. Tests grün: `cargo test` 242 bestanden, `npm test` 167 bestanden, `npm run build` und `cargo build` ohne Fehler. Demo vom Nutzer in der echten App ausgeführt (2026-12-13). Nach dem Code-Review: Test für einen Monatsteil nur mit Wochenendtag ergänzt, Hilfsfunktion `month_of` in `year_month` umbenannt (Namensgleichheit mit `month::month_of`), Funktion im README unter „Funktionen“ beschrieben. Bekannte Grenzen laut Review: Ohne geladene Feiertage zählt ein Feiertag wie ein Werktag (die Wochenansicht warnt dann). Ein Fehler beim Laden von `week_booking` verhindert wie bei `week_summary` das Laden der Woche.
